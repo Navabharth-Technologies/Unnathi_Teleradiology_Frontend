@@ -55,6 +55,7 @@ import {
 } from "lucide-react";
 import { ShareModal } from "../../components/modals/ShareModal";
 import { RichTextEditor } from "../../components/ui/RichTextEditor";
+import { Volume3DViewport } from "../../components/viewer/Volume3DViewport";
 import standardStudiesCatalog from "../../data/standardStudiesCatalog.json";
 import kulashekarStudySeries from "../../data/kulashekarStudySeries.json";
 
@@ -188,6 +189,7 @@ export default function ViewerShell() {
   const [is3DMenuOpen, setIs3DMenuOpen] = useState(false);
   const [selected3DPreset, setSelected3DPreset] = useState("Soft tissue");
   const [search3DPreset, setSearch3DPreset] = useState("");
+  const [frozen3DSlice, setFrozen3DSlice] = useState(null);
 
   const [orthancSeriesList, setOrthancSeriesList] = useState([]);
   const [studyInstanceUID, setStudyInstanceUID] = useState("");
@@ -647,6 +649,24 @@ export default function ViewerShell() {
     // 4. Fallback empty
     return [];
   }, [study, orthancSeriesList, activeOrthancId, isKulashekarStudy]);
+
+  // 3D is only applicable to inner cross-sectional multi-slice series (not Scout/Topogram/Processed/3D)
+  const currentSeriesObj = activeSeriesList[activeSeries];
+  const isOuterOrProcessedSeries = /scout|topogram|localizer|surview|processed|3d\s*mpr|mip|vr/i.test(
+    currentSeriesObj?.name || ""
+  );
+  const isInnerSeries =
+    Boolean(currentSeriesObj) &&
+    !isOuterOrProcessedSeries &&
+    ((currentSeriesObj?.slices?.length || 0) > 1 || (currentSeriesObj?.sliceCount || 0) > 1);
+
+  useEffect(() => {
+    if (!isInnerSeries && is3DMode) {
+      setIs3DMode(false);
+      setIs3DMenuOpen(false);
+      setFrozen3DSlice(null);
+    }
+  }, [isInnerSeries, is3DMode]);
 
   // Handle Cine playback
   useEffect(() => {
@@ -1430,22 +1450,40 @@ export default function ViewerShell() {
           {/* 3rd, 4th, 5th Images: 3D Reconstruction Button & Presets */}
           <div className="relative">
             <button
+              disabled={!isInnerSeries}
               onClick={() => {
+                if (!isInnerSeries) return;
                 const nextState = !is3DMode;
                 setIs3DMode(nextState);
                 if (nextState) {
+                  const curSeries = activeSeriesList[activeSeries];
+                  const curSlices = curSeries?.slices || [];
+                  const curUrl = curSlices[activeSlice] || curSeries?.fullImage || curSeries?.image;
+                  setFrozen3DSlice({
+                    sliceIndex: activeSlice,
+                    sliceUrl: curUrl,
+                    totalSlices: curSlices.length || curSeries?.sliceCount || 1,
+                  });
+                  setIsPlayingCine(false);
                   setIs3DMenuOpen(true);
                   setIsWindowPresetMenuOpen(false);
                   setIsTransformMenuOpen(false);
                 } else {
                   setIs3DMenuOpen(false);
+                  setFrozen3DSlice(null);
                 }
               }}
-              title="3D Volume Reconstruction"
+              title={
+                isInnerSeries
+                  ? "3D Volume Reconstruction (freezes on selected segment)"
+                  : "3D is only available for inner cross-sectional series (not Scout/Processed)"
+              }
               className={`h-7 px-2.5 rounded text-xs font-bold flex items-center gap-1.5 transition-all ${
-                is3DMode
-                  ? "bg-[#45a29e] text-slate-950 shadow-md shadow-[#45a29e]/20"
-                  : "text-slate-400 hover:bg-slate-800 hover:text-white"
+                !isInnerSeries
+                  ? "opacity-40 cursor-not-allowed text-slate-600"
+                  : is3DMode
+                    ? "bg-[#45a29e] text-slate-950 shadow-md shadow-[#45a29e]/20"
+                    : "text-slate-400 hover:bg-slate-800 hover:text-white"
               }`}
             >
               <BoxSelect className="h-3.5 w-3.5" />
@@ -1985,6 +2023,19 @@ export default function ViewerShell() {
 
                   return (
                     <>
+                      {is3DMode && isInnerSeries ? (
+                        <Volume3DViewport
+                          imageSrc={frozen3DSlice?.sliceUrl || sliceUrl}
+                          slices={currentSeriesObj?.slices || []}
+                          preset={selected3DPreset}
+                          zoom={zoom}
+                          brightness={brightness}
+                          contrast={contrast}
+                          onZoomChange={setZoom}
+                          frozenSliceIndex={frozen3DSlice?.sliceIndex ?? activeSlice}
+                          totalSlices={frozen3DSlice?.totalSlices}
+                        />
+                      ) : (
                       <img
                         src={sliceUrl}
                         alt="DICOM Scan"
@@ -2017,6 +2068,7 @@ export default function ViewerShell() {
                         }}
                         className="w-full h-full max-h-full max-w-full object-contain pointer-events-none select-none p-2"
                       />
+                      )}
 
                       {/* Interactive Measurement & Annotation SVG Overlay */}
                       <svg className="absolute inset-0 w-full h-full pointer-events-none z-20">
